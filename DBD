@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Dungeon of Blood & Dice</title>
+<style>
+body{background:#111;color:#eee;font-family:monospace;text-align:center;}
+#game{max-width:1000px;margin:auto;padding:20px;}
+button{margin:4px;padding:6px 12px;cursor:pointer;}
+.log{background:#000;height:260px;overflow-y:auto;border:1px solid #444;padding:8px;text-align:left;}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;}
+</style>
+</head>
+<body>
+<div id="game">
+<h1>Dungeon of Blood & Dice</h1>
+<div id="menu"></div>
+<div id="stats"></div>
+<div id="actions"></div>
+<div class="log" id="log"></div>
+</div>
+
+<script>
+
+// ---------- BASIC UTILITIES ----------
+
+const menuDiv = document.getElementById("menu");
+const statsDiv = document.getElementById("stats");
+const actionsDiv = document.getElementById("actions");
+const logDiv = document.getElementById("log");
+
+let player=null;
+let enemy=null;
+let floor=1;
+
+function log(text){
+    logDiv.innerHTML+=text+"<br>";
+    logDiv.scrollTop=logDiv.scrollHeight;
+}
+
+function roll(sides=20){
+    return Math.floor(Math.random()*sides)+1;
+}
+
+function rollD20(adv=false,dis=false){
+    let r1=roll(20);
+    if(adv||dis){
+        let r2=roll(20);
+        return adv?Math.max(r1,r2):Math.min(r1,r2);
+    }
+    return r1;
+}
+
+// ---------- RACES ----------
+
+const races={
+Human:{hp:5,atk:1,ac:1},
+Dwarf:{hp:10,atk:0,ac:1},
+Elf:{hp:0,atk:2,ac:0},
+Halfling:{hp:0,atk:1,ac:2},
+Gnome:{hp:0,atk:2,ac:0},
+HalfOrc:{hp:8,atk:2,ac:0},
+HalfElf:{hp:3,atk:1,ac:1},
+Tiefling:{hp:0,atk:3,ac:0},
+Dragonborn:{hp:5,atk:2,ac:0}
+};
+
+// ---------- CLASSES ----------
+
+const classes={
+
+Barbarian:{hp:55,ac:14,atk:7,res:2,resName:"Rage",
+ability:function(){
+if(this.res>0){this.res--;log("RAGE! Double damage this turn.");return{mult:2};}
+log("No Rages left.");return null;}},
+
+Bard:{hp:35,ac:14,atk:5,res:3,resName:"Inspiration",
+ability:function(){
+if(this.res>0){this.res--;log("You gain Advantage!");return{adv:true};}
+log("No Inspiration.");return null;}},
+
+Cleric:{hp:40,ac:16,atk:6,res:3,resName:"Divine Power",
+ability:function(){
+if(this.res>0){this.res--;let heal=roll(10)+8;player.hp=Math.min(player.maxHp,player.hp+heal);
+log("Divine Heal for "+heal);return null;}
+log("No Divine Power.");return null;}},
+
+Druid:{hp:38,ac:14,atk:6,res:2,resName:"Wild Shape",
+ability:function(){
+if(this.res>0){this.res--;let dmg=roll(12)+8;enemy.hp-=dmg;log("Wild Shape mauls for "+dmg);
+return null;}log("No Wild Shape.");return null;}},
+
+Fighter:{hp:50,ac:17,atk:6,res:1,resName:"Second Wind",
+ability:function(){
+if(this.res>0){this.res--;let heal=roll(10)+10;player.hp=Math.min(player.maxHp,player.hp+heal);
+log("Second Wind heals "+heal);return null;}
+log("No Second Wind.");return null;}},
+
+Monk:{hp:40,ac:15,atk:6,res:3,resName:"Ki",
+ability:function(){
+if(this.res>0){this.res--;log("Flurry of Blows!");return{extraAttack:true};}
+log("No Ki.");return null;}},
+
+Paladin:{hp:48,ac:18,atk:6,res:2,resName:"Smite",
+ability:function(){
+if(this.res>0){this.res--;let dmg=roll(12)+12;enemy.hp-=dmg;log("Divine Smite for "+dmg);return null;}
+log("No Smite.");return null;}},
+
+Ranger:{hp:42,ac:15,atk:7,res:2,resName:"Hunter's Mark",
+ability:function(){
+if(this.res>0){this.res--;log("Hunter's Mark active! +5 damage next hit");return{bonus:5};}
+log("No Marks left.");return null;}},
+
+Rogue:{hp:38,ac:15,atk:8,res:1,resName:"Sneak Attack",
+ability:function(){
+if(this.res>0){this.res--;let dmg=roll(12)+10;enemy.hp-=dmg;log("Sneak Attack for "+dmg);return null;}
+log("Sneak used.");return null;}},
+
+Sorcerer:{hp:32,ac:13,atk:9,res:3,resName:"Sorcery",
+ability:function(){
+if(this.res>0){this.res--;let dmg=roll(10)+10;enemy.hp-=dmg;log("Chaos Bolt "+dmg);return null;}
+log("No Sorcery Points.");return null;}},
+
+Warlock:{hp:34,ac:14,atk:8,res:2,resName:"Eldritch Power",
+ability:function(){
+if(this.res>0){this.res--;let dmg=roll(10)+12;enemy.hp-=dmg;log("Eldritch Blast "+dmg);return null;}
+log("No Pact Power.");return null;}},
+
+Wizard:{hp:28,ac:12,atk:10,res:3,resName:"Spell Slots",
+ability:function(){
+if(this.res>0){this.res--;let dmg=roll(12)+15;enemy.hp-=dmg;log("Fireball "+dmg);return null;}
+log("No Spell Slots.");return null;}}
+
+};
+
+// ---------- GAME FLOW ----------
+
+function chooseRace(){
+menuDiv.innerHTML="<h2>Select Race</h2><div class='grid'></div>";
+let grid=menuDiv.querySelector(".grid");
+for(let r in races){
+let b=document.createElement("button");
+b.textContent=r;
+b.onclick=()=>chooseClass(r);
+grid.appendChild(b);
+}
+}
+
+function chooseClass(race){
+menuDiv.innerHTML="<h2>Select Class</h2><div class='grid'></div>";
+let grid=menuDiv.querySelector(".grid");
+for(let c in classes){
+let b=document.createElement("button");
+b.textContent=c;
+b.onclick=()=>startGame(race,c);
+grid.appendChild(b);
+}
+}
+
+function startGame(race,className){
+menuDiv.innerHTML="";
+logDiv.innerHTML="";
+let base=classes[className];
+let raceBonus=races[race];
+
+player={
+race:race,
+className:className,
+level:1,
+xp:0,
+maxHp:base.hp+raceBonus.hp,
+hp:base.hp+raceBonus.hp,
+ac:base.ac+raceBonus.ac,
+atk:base.atk+raceBonus.atk,
+res:base.res,
+resName:base.resName,
+ability:base.ability
+};
+
+log("You are a "+race+" "+className+". Enter the dungeon...");
+nextEncounter();
+}
+
+function updateStats(){
+statsDiv.innerHTML=
+"Level:"+player.level+
+" | HP:"+player.hp+"/"+player.maxHp+
+" | AC:"+player.ac+
+" | ATK:"+player.atk+
+" | "+player.resName+":"+player.res+
+" | Floor:"+floor;
+}
+
+function nextEncounter(){
+if(floor===6){
+enemy={name:"Ancient Dice Dragon",hp:120,ac:18,atk:10};
+}else{
+let monsters=[
+{name:"Goblin",hp:25,ac:12,atk:4},
+{name:"Orc",hp:35,ac:14,atk:6},
+{name:"Wraith",hp:30,ac:15,atk:7}
+];
+enemy={...monsters[Math.floor(Math.random()*monsters.length)]};
+}
+log("<br>A "+enemy.name+" appears!");
+updateStats();
+showActions();
+}
+
+function showActions(){
+actionsDiv.innerHTML="";
+let attack=document.createElement("button");
+attack.textContent="Attack";
+attack.onclick=playerAttack;
+actionsDiv.appendChild(attack);
+
+let ability=document.createElement("button");
+ability.textContent="Use Ability";
+ability.onclick=()=>{player.ability();updateStats();if(enemy.hp>0)enemyTurn();};
+actionsDiv.appendChild(ability);
+}
+
+function playerAttack(){
+let rollHit=rollD20();
+if(rollHit>=enemy.ac){
+let dmg=roll(8)+player.atk;
+enemy.hp-=dmg;
+log("You hit for "+dmg);
+}else log("You miss!");
+
+if(enemy.hp<=0)victory();
+else enemyTurn();
+updateStats();
+}
+
+function enemyTurn(){
+let r=rollD20();
+if(r>=player.ac){
+let dmg=roll(6)+enemy.atk;
+player.hp-=dmg;
+log(enemy.name+" hits for "+dmg);
+}else log(enemy.name+" misses!");
+
+if(player.hp<=0)gameOver();
+}
+
+function victory(){
+let gain=25+floor*10;
+player.xp+=gain;
+log("Defeated! XP+"+gain);
+if(player.xp>=player.level*60){
+player.level++;
+player.maxHp+=10;
+player.hp=player.maxHp;
+player.atk+=2;
+player.res++;
+log("LEVEL UP!");
+}
+if(floor===6){
+log("<br>YOU HAVE CONQUERED THE DUNGEON!");
+actionsDiv.innerHTML="<button onclick='chooseRace()'>Play Again</button>";
+return;
+}
+floor++;
+nextEncounter();
+}
+
+function gameOver(){
+log("<br>You have fallen...");
+actionsDiv.innerHTML="<button onclick='chooseRace()'>Restart</button>";
+}
+
+chooseRace();
+
+</script>
+</body>
+</html>
